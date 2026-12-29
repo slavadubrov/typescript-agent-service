@@ -1,15 +1,14 @@
 # CI: type-check, lint, test, and build the image.
 #
-# The Python equivalent would run mypy, ruff, and pytest. The one structural
-# difference is that `tsc --noEmit` is a separate job from the tests, because
-# TypeScript's types are erased at runtime and the test run proves nothing
-# about them.
+# The Python equivalent would run mypy, ruff, and pytest. `tsc --noEmit` is a
+# separate step: types are removed before the code runs, so a green test run
+# says nothing about them.
 
 name: ci
 
 on:
     push:
-        branches: [main]
+        branches: [master]
     pull_request:
 
 jobs:
@@ -66,3 +65,9 @@ jobs:
         steps:
             - uses: actions/checkout@v6
             - run: docker build -t agent-api .
+            # A build can succeed and the image can still fail at its first
+            # import, so start it and ask for /healthz.
+            - run: |
+                  docker run --detach --name api --publish 8080:8080 agent-api
+                  curl --retry 10 --retry-all-errors --retry-delay 1 --fail http://localhost:8080/healthz ||
+                      (docker logs api && exit 1)

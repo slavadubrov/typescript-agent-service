@@ -16,8 +16,7 @@ allowBuilds:
     esbuild: true
     protobufjs: true
 
-# pnpm 11 refuses packages published within the last few days by default, on
-# the theory that a compromised release is usually caught within that window.
-# Anything you deliberately want sooner has to be named here.
-minimumReleaseAgeExclude:
-    - openai@7.2.0
+# drizzle-kit asks for an esbuild from 2023 with a known security problem.
+# The override gives it a corrected version.
+overrides:
+    "@esbuild-kit/core-utils>esbuild": "0.25.12"
