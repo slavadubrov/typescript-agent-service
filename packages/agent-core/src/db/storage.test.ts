@@ -2,8 +2,8 @@
  * Integration tests against a real Postgres.
  *
  * `describe.skipIf` is Vitest's `@pytest.mark.skipif`. Without DATABASE_URL
- * these tests disappear from the run instead of failing, so `pnpm test` works
- * on a fresh clone with nothing installed:
+ * these tests are skipped, so `pnpm test` works on a fresh clone without
+ * Postgres. To run them:
  *
  *     pnpm db:up
  *     DATABASE_URL=postgres://agent:agent@localhost:5432/agent pnpm db:push

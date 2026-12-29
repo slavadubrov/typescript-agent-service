@@ -9,18 +9,9 @@
 
 import type { Storage } from "@agent/core";
 import type { Logger } from "@agent/observability";
-import type { AgentEvent, Env } from "@agent/schemas";
+import type { AgentEvent } from "@agent/schemas";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
-
-const env = {
-    NODE_ENV: "test",
-    PORT: 8080,
-    OPENAI_BASE_URL: "http://localhost:8000/v1",
-    OPENAI_API_KEY: "test",
-    AGENT_MODEL: "test-model",
-    LOG_LEVEL: "error",
-} as Env;
 
 /** A logger that records nothing. `vi.fn()` is `unittest.mock.Mock()`. */
 const silentLogger = {
@@ -74,7 +65,6 @@ function parseSSE(body: string): Array<{ event: string; data: unknown }> {
 describe("GET /healthz", () => {
     it("does not depend on the database", async () => {
         const app = createApp({
-            env,
             logger: silentLogger,
             // A storage whose every call throws. The health check still passes,
             // which is the behaviour we want during a Postgres failover.
@@ -96,7 +86,6 @@ describe("POST /v1/chat", () => {
     it("rejects an empty message before reaching the model", async () => {
         const runAgent = vi.fn(scriptedAgent([]));
         const app = createApp({
-            env,
             logger: silentLogger,
             storage: fakeStorage(),
             runAgent,
@@ -114,7 +103,6 @@ describe("POST /v1/chat", () => {
 
     it("streams one SSE frame per agent event", async () => {
         const app = createApp({
-            env,
             logger: silentLogger,
             storage: fakeStorage(),
             runAgent: scriptedAgent([
@@ -140,7 +128,6 @@ describe("POST /v1/chat", () => {
     it("persists the assembled text once, after the stream ends", async () => {
         const createRun = vi.fn(async () => undefined);
         const app = createApp({
-            env,
             logger: silentLogger,
             storage: fakeStorage({ createRun }),
             runAgent: scriptedAgent([
@@ -174,7 +161,6 @@ describe("POST /v1/chat", () => {
     ] as const)("stores a run that stopped with %s as %s", async (stopReason, status) => {
         const createRun = vi.fn(async () => undefined);
         const app = createApp({
-            env,
             logger: silentLogger,
             storage: fakeStorage({ createRun }),
             runAgent: scriptedAgent([
@@ -198,7 +184,6 @@ describe("POST /v1/chat", () => {
         // out. This is the failure mode that surprises people migrating from
         // request/response handlers.
         const app = createApp({
-            env,
             logger: silentLogger,
             storage: fakeStorage(),
             runAgent: async function* () {
@@ -220,10 +205,80 @@ describe("POST /v1/chat", () => {
     });
 });
 
+describe("POST /v1/chat, when something else fails", () => {
+    const chat = (app: ReturnType<typeof createApp>) =>
+        app.request("/v1/chat", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ message: "hi" }),
+        });
+
+    it("tells the agent to stop when the client leaves", async () => {
+        let signal: AbortSignal | undefined;
+        const app = createApp({
+            logger: silentLogger,
+            storage: fakeStorage(),
+            runAgent: async function* (input) {
+                signal = input.signal;
+                yield { type: "text", delta: "a" };
+                await new Promise((resolve) => input.signal.addEventListener("abort", resolve));
+            },
+        });
+
+        const reader = (await chat(app)).body?.getReader();
+        await reader?.read();
+        await reader?.cancel();
+        await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+    });
+
+    it("logs a run that could not be stored", async () => {
+        const error = vi.fn();
+        const app = createApp({
+            logger: { child: () => ({ error }) } as unknown as Logger,
+            storage: fakeStorage({ createRun: vi.fn().mockRejectedValue(new Error("db down")) }),
+            runAgent: scriptedAgent([{ type: "done", stopReason: "stop", steps: 1, text: "ok" }]),
+        });
+
+        await (await chat(app)).text();
+        expect(error).toHaveBeenCalledWith(expect.anything(), "storing the run failed");
+    });
+});
+
+describe("GET /v1/runs/:id", () => {
+    it("answers 400 to an id that is not a UUID, before it asks Postgres", async () => {
+        const getRun = vi.fn(async () => undefined);
+        const app = createApp({
+            logger: silentLogger,
+            storage: fakeStorage({ getRun }),
+            runAgent: scriptedAgent([]),
+        });
+
+        expect((await app.request("/v1/runs/abc")).status).toBe(400);
+        expect(getRun).not.toHaveBeenCalled();
+    });
+});
+
 describe("POST /v1/sweeps", () => {
+    it.each([[2.5], [true], ["16"]])("rejects %j as a batch size and stores nothing", async (batchSize) => {
+        const createRun = vi.fn(async () => undefined);
+        const app = createApp({
+            logger: silentLogger,
+            storage: fakeStorage({ createRun }),
+            runAgent: scriptedAgent([]),
+        });
+
+        const res = await app.request("/v1/sweeps", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ model: "qwen3-32b", seqLen: 1024, batchSizes: [batchSize] }),
+        });
+
+        expect(res.status).toBe(400);
+        expect(createRun).not.toHaveBeenCalled();
+    });
+
     it("returns 202 with the queued run id", async () => {
         const app = createApp({
-            env,
             logger: silentLogger,
             storage: fakeStorage({
                 createRun: vi.fn(async () => ({ id: "run-1", status: "queued" }) as never),
@@ -250,7 +305,6 @@ describe("POST /v1/sweeps", () => {
 
     it("rejects a batch list longer than the ceiling", async () => {
         const app = createApp({
-            env,
             logger: silentLogger,
             storage: fakeStorage(),
             runAgent: scriptedAgent([]),
@@ -271,7 +325,6 @@ describe("POST /v1/sweeps", () => {
 
     it("answers 503 rather than 202 when storage is absent", async () => {
         const app = createApp({
-            env,
             logger: silentLogger,
             storage: fakeStorage(),
             runAgent: scriptedAgent([]),

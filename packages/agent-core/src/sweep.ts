@@ -2,8 +2,8 @@
  * The long-running job the worker executes.
  *
  * A capacity sweep evaluates KV-cache footprint across a range of batch sizes.
- * It is CPU-bound, deterministic, and slow enough (deliberately) to show why
- * it does not belong inside an HTTP request.
+ * It stands for a long job: the arithmetic itself takes milliseconds. Replace
+ * it with your own work and keep the queue around it.
  *
  * The `await setTimeout(0)` in the loop is the detail worth internalising.
  * Node runs your JavaScript on one thread. A tight synchronous loop does not
@@ -31,7 +31,7 @@ export async function runSweep(request: SweepRequest): Promise<SweepResult> {
 
         // `node:timers/promises` gives you a promise-returning setTimeout, so
         // this line is Python's `await asyncio.sleep(0)`. Without it, a long
-        // sweep blocks the worker's health endpoint.
+        // sweep would delay timers and the SIGTERM handler.
         await sleep(0);
     }
 

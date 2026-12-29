@@ -1,14 +1,15 @@
 /**
  * OpenTelemetry tracing.
  *
- * Two things happen in this file, and they are worth separating in your head:
+ * Two things happen in this file:
  *
- *   1. `startTracing()` installs the SDK. It must run before the modules it
- *      instruments are imported, which is why entry points call it first and
- *      why the import in index.ts sits above the others.
- *   2. `withSpan()` is the manual API you use in your own code. Auto
- *      instrumentation gives you HTTP and Postgres spans for free; it cannot
- *      know that "one agent step" is a unit worth measuring.
+ *   1. `startTracing()` installs the SDK and its exporter.
+ *   2. `withSpan()` measures one piece of your own code. This service has
+ *      three such spans: `agent.run`, `agent.tool` and `worker.sweep`.
+ *
+ * Spans for HTTP requests and SQL statements are not included. They need the
+ * packages `@opentelemetry/instrumentation-http` and `-pg`, loaded before the
+ * modules they patch.
  *
  * If `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, tracing stays off. A tracing
  * layer that silently retries into a dead collector is worse than none.
@@ -37,14 +38,10 @@ export function startTracing({ serviceName, endpoint }: TracingOptions): boolean
 
     sdk.start();
 
-    // Node's `process.on("SIGTERM")` is the analogue of a signal handler in
-    // Python. Without the flush, the last few spans of a Cloud Run container
-    // die with it.
-    process.once("SIGTERM", () => void sdk?.shutdown());
-
     return true;
 }
 
+/** Send the last spans. Call it after the last request or job has ended. */
 export async function stopTracing(): Promise<void> {
     await sdk?.shutdown();
     sdk = undefined;

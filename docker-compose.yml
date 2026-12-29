@@ -14,7 +14,8 @@ services:
             POSTGRES_PASSWORD: agent
             POSTGRES_DB: agent
         ports:
-            - "5432:5432"
+            # Reachable from this computer only: the password is "agent".
+            - "127.0.0.1:5432:5432"
         healthcheck:
             # Compose will not report the service healthy until this passes.
             # Without it, `pnpm db:push` races the database's own startup.

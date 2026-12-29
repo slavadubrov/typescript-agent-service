@@ -91,6 +91,16 @@ describe("processOne", () => {
         expect(failRun).toHaveBeenCalledWith("run-1", expect.stringContaining("seqLen"));
     });
 
+    it("fails the run when a stored batch size is not a whole number", async () => {
+        const failRun = vi.fn(async () => {});
+        const storage = storageWith(queuedRun({ model: "qwen3-32b", seqLen: 1024, batchSizes: [2.5] }), {
+            failRun,
+        });
+
+        await expect(processOne(storage, silentLogger)).resolves.toBe(true);
+        expect(failRun).toHaveBeenCalledWith("run-1", expect.stringContaining("expected int"));
+    });
+
     it("fails the run when the model is not in the registry", async () => {
         const failRun = vi.fn(async () => {});
         const storage = storageWith(queuedRun({ model: "gpt-9", seqLen: 1024, batchSizes: [1] }), {

@@ -124,8 +124,8 @@ export type KnownModel = keyof typeof MODELS;
 export class ToolError extends Error {
     constructor(message: string) {
         super(message);
-        // Subclassing built-ins requires this line to make `instanceof` and
-        // `error.name` behave. It is boilerplate, and it is not optional.
+        // Without this line `error.name` stays "Error" in logs. `instanceof`
+        // works either way.
         this.name = "ToolError";
     }
 }

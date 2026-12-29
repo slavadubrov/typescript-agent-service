@@ -15,26 +15,27 @@ export const ChatRequestSchema = z.object({
     // 40 MB prompt from reaching the tokenizer.
     message: z.string().min(1).max(8_000),
 
-    // `.optional()` makes the property `string | undefined`. TypeScript
-    // distinguishes "absent" (undefined) from "explicitly empty" (null), and
-    // Zod models both -- `.nullish()` accepts either.
-    conversationId: z.uuid().optional(),
-
-    /** Hard ceiling on tool-calling rounds. The loop stops, it does not throw. */
-    maxSteps: z.coerce.number().int().min(1).max(12).default(6),
+    /** The most model calls in one run. At the limit the loop stops, it does not throw. */
+    maxSteps: z.number().int().min(1).max(12).default(6),
 });
 
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 
-/** POST /v1/sweeps -- enqueues a long job for the worker to pick up. */
+/** POST /v1/sweeps -- queues a job for the worker. */
 export const SweepRequestSchema = z.object({
     model: z.string().min(1),
-    seqLen: z.coerce.number().int().min(1).max(1_000_000),
-    /** Batch sizes to evaluate. Bounded so one request cannot pin a worker. */
-    batchSizes: z.array(z.coerce.number().int().min(1).max(4_096)).min(1).max(32),
+    // `z.number()`, not `z.coerce.number()`: JSON has numbers, and coercion
+    // would turn `true` into 1. The environment has only strings, so env.ts
+    // does coerce.
+    seqLen: z.number().int().min(1).max(1_000_000),
+    /** Batch sizes to evaluate, at most 32 in one request. */
+    batchSizes: z.array(z.number().int().min(1).max(4_096)).min(1).max(32),
 });
 
 export type SweepRequest = z.infer<typeof SweepRequestSchema>;
+
+/** GET /v1/runs/:id */
+export const RunParamsSchema = z.object({ id: z.uuid() });
 
 /** What the worker writes back into `runs.output` for a sweep. */
 export const SweepResultSchema = z.object({
@@ -49,11 +50,3 @@ export const SweepResultSchema = z.object({
 });
 
 export type SweepResult = z.infer<typeof SweepResultSchema>;
-
-/** Shared error body. One shape for every failure the API returns. */
-export const ErrorResponseSchema = z.object({
-    error: z.string(),
-    detail: z.unknown().optional(),
-});
-
-export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;

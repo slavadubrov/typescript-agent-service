@@ -1,7 +1,7 @@
 /**
  * The agent loop, written out by hand.
  *
- * Every agent framework is a wrapper around the twenty lines in `runAgent`:
+ * Every agent framework is a wrapper around this loop:
  *
  *     while (steps < maxSteps):
  *         reply = model(messages, tools)
@@ -10,9 +10,9 @@
  *
  * This file uses the OpenAI SDK's /chat/completions API directly. That choice
  * is deliberate: /chat/completions is the interface vLLM, SGLang, Ollama, and
- * every hosted provider implements, so the same code points at a model you
- * serve yourself by changing one environment variable. OpenAI's newer
- * Responses API is a better API and only OpenAI speaks it.
+ * every hosted provider implements, so the same code calls a model you serve
+ * yourself when you change OPENAI_BASE_URL and AGENT_MODEL. Support for
+ * OpenAI's newer Responses API on those servers differs by release.
  *
  * The loop is an `async function*` -- an async generator. In Python you would
  * write `async def run_agent(...) -> AsyncIterator[AgentEvent]` with `yield`.
@@ -37,9 +37,12 @@ export interface RunAgentOptions {
     tools?: readonly RuntimeTool[];
     client: OpenAI;
     system?: string;
+    /** Aborts the model call that is running. The generator then throws. */
+    signal?: AbortSignal;
 }
 
-const DEFAULT_SYSTEM = [
+/** Both loops use this text. */
+export const DEFAULT_SYSTEM = [
     "You size LLM serving deployments.",
     "Use the tools to get exact numbers; never guess architecture constants.",
     "Answer in at most three sentences and always state the units.",
@@ -86,16 +89,21 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
         { role: "user", content: message },
     ];
 
+    // The text of the last model call. At the step limit it can be partial.
     let finalText = "";
 
     for (let step = 0; step < maxSteps; step++) {
-        const stream = await client.chat.completions.create({
-            model,
-            messages,
-            tools: openAITools,
-            reasoning_effort: "none",
-            stream: true,
-        });
+        const stream = await client.chat.completions.create(
+            {
+                model,
+                messages,
+                tools: openAITools,
+                // gpt-5.6-luna and gpt-6-luna accept tools on this API only with "none".
+                reasoning_effort: "none",
+                stream: true,
+            },
+            { signal: options.signal },
+        );
 
         let text = "";
         // Keyed by the `index` field, because a streamed response interleaves
@@ -126,12 +134,16 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
             }
         }
 
+        // The SDK ends an aborted stream without an exception. Without this line
+        // the part that has arrived would count as the complete answer.
+        options.signal?.throwIfAborted();
+
         const calls = [...partial.values()].filter((call) => call.name);
+        finalText = text;
 
         // No tool calls means the model is answering. That is the only exit
         // that counts as success.
         if (calls.length === 0) {
-            finalText = text;
             yield {
                 type: "done",
                 stopReason: "stop",
@@ -205,10 +217,10 @@ interface ToolOutcome {
 /**
  * Validate and run one tool call.
  *
- * Three things can go wrong, and all three become a message the model reads:
- * the tool does not exist, the arguments do not parse, or the tool throws. A
- * thrown exception here would kill the request and lose the run; a returned
- * error gives the model one chance to correct itself.
+ * Four failures become a message the model reads, so that it can correct its
+ * call: the tool does not exist, the arguments are not JSON, a value breaks
+ * the schema, or the tool throws a `ToolError`. Any other exception is a bug
+ * in our code: it leaves the loop and ends the run.
  */
 async function executeToolCall(
     toolByName: ReadonlyMap<string, RuntimeTool>,

@@ -6,7 +6,7 @@
     "description": "A guided pnpm monorepo that teaches modern TypeScript/Node to Python ML engineers by building a streaming agent service.",
     "packageManager": "pnpm@11.15.1",
     "engines": {
-        "node": ">=24"
+        "node": ">=24.2"
     },
     "scripts": {
         "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
@@ -26,12 +26,12 @@
         "demo": "tsx scripts/demo.ts"
     },
     "devDependencies": {
-        "@biomejs/biome": "2.5.6",
-        "@types/node": "26.1.2",
-        "@types/pg": "8.20.0",
-        "drizzle-kit": "0.31.10",
-        "tsx": "4.23.1",
-        "typescript": "7.0.2",
-        "vitest": "4.1.10"
+        "@biomejs/biome": "2.6.12",
+        "@types/node": "26.6.12",
+        "@types/pg": "8.23.1",
+        "drizzle-kit": "0.31.11",
+        "tsx": "4.23.16",
+        "typescript": "7.1.2",
+        "vitest": "4.1.12"
     }
 }

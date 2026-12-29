@@ -15,14 +15,17 @@ import { z } from "zod";
  * Why a union rather than one loose `{type, data}` shape? Because TypeScript
  * narrows on the discriminant. Inside `if (event.type === "tool_call")` the
  * compiler knows `event.toolName` exists, and it knows `event.delta` does not.
- * You get exhaustiveness checking for free -- add a variant here and every
- * switch statement that forgot it stops compiling.
+ *
+ * The compiler does not report a `switch` that forgets a variant, unless the
+ * function returns a value in every case. To get that error everywhere, assign
+ * the event to a variable of type `never` in the `default` branch.
  */
 export const AgentEventSchema = z.discriminatedUnion("type", [
     /** One chunk of assistant text. Many of these per turn. */
     z.object({ type: z.literal("text"), delta: z.string() }),
 
-    /** The model asked for a tool. Emitted before the tool runs. */
+    /** The model asked for a tool. `loop.ts` sends it together with the result,
+     *  after the tool has run; `loop-ai-sdk.ts` sends it before. */
     z.object({
         type: z.literal("tool_call"),
         callId: z.string(),
@@ -49,22 +52,9 @@ export const AgentEventSchema = z.discriminatedUnion("type", [
         text: z.string(),
     }),
 
-    /** Terminal failure. The loop never throws past its own boundary. */
+    /** The run failed. The HTTP route sends it when `runAgent` throws, for
+     *  example because the model call failed. */
     z.object({ type: z.literal("error"), message: z.string() }),
 ]);
 
 export type AgentEvent = z.infer<typeof AgentEventSchema>;
-
-/**
- * Narrow an event by its tag without repeating the string literal everywhere.
- *
- * `Extract<AgentEvent, {type: T}>` is a conditional type: it filters the union
- * down to the member whose `type` matches. Python's closest equivalent is a
- * `TypeGuard`, but you would have to write one function per variant.
- */
-export function isEvent<T extends AgentEvent["type"]>(
-    event: AgentEvent,
-    type: T,
-): event is Extract<AgentEvent, { type: T }> {
-    return event.type === type;
-}

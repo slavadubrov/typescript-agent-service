@@ -1,9 +1,12 @@
 /**
  * The same agent, written with the Vercel AI SDK.
  *
- * This file exists so you can diff it against `loop.ts` and see exactly what a
- * framework buys you. It emits the identical `AgentEvent` stream, so the HTTP
- * layer, the tests, and the storage layer cannot tell which one produced it.
+ * This file exists so you can compare it with `loop.ts`. For the same model
+ * replies both files give the same events; `loop-parity.test.ts` checks this.
+ * Three things differ: the error text the model reads after a wrong call,
+ * the order of events when one reply asks for two tools, and a failed model
+ * call, which is an `error` event here and an exception in `loop.ts`. There is
+ * no `signal` option here; `streamText` takes one as `abortSignal`.
  *
  * What disappears compared with the hand-written loop:
  *
@@ -19,8 +22,9 @@
  * rather than write it.
  *
  * Switching providers is the other half of the trade. `createOpenAICompatible`
- * points at vLLM the same way the raw client does, but swapping to Anthropic
- * or Gemini here is a one-line change, and in `loop.ts` it is a rewrite.
+ * points at vLLM the same way the raw client does. For Anthropic or Gemini you
+ * replace the provider here (and add its package); in `loop.ts` you rewrite
+ * the request and the stream handling.
  */
 
 import type { AgentEvent } from "@agent/schemas";
@@ -28,6 +32,7 @@ import { EstimateKvCacheInput, LookupModelInput } from "@agent/schemas";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { ToolSet } from "ai";
 import { stepCountIs, streamText, tool } from "ai";
+import { DEFAULT_SYSTEM } from "./loop.ts";
 import { kvCacheGiB, lookupModel } from "./tools.ts";
 
 export interface AiSdkRunOptions {
@@ -37,6 +42,8 @@ export interface AiSdkRunOptions {
     apiKey: string;
     maxSteps?: number;
     system?: string;
+    /** Injected by the test, which answers without a network. */
+    fetch?: typeof fetch;
 }
 
 /**
@@ -45,17 +52,22 @@ export interface AiSdkRunOptions {
  *
  * A `ToolSet` is a plain object keyed by tool name, so the key is the name.
  * That is tidier than the array-with-a-name-field in `tools.ts`, and it is
- * also why the two files cannot share a registry.
+ * also why the two files cannot share a registry. The names, descriptions and
+ * schemas are the same, so both loops offer the model the same tools.
  */
 const aiSdkTools = {
     lookup_model: tool({
-        description: "Look up the architecture constants for a served model.",
+        description:
+            "Look up the architecture constants (layers, KV heads, head dim, KV dtype) for a served model.",
         inputSchema: LookupModelInput,
+        // Passed on to the provider, as in loop.ts.
+        strict: true,
         execute: async ({ name }) => lookupModel(name),
     }),
     estimate_kv_cache: tool({
-        description: "Estimate KV-cache VRAM in GiB for a serving configuration.",
+        description: "Estimate KV-cache VRAM in GiB for a model at a given sequence length and batch size.",
         inputSchema: EstimateKvCacheInput,
+        strict: true,
         execute: async ({ model, seqLen, batchSize }) => {
             const spec = lookupModel(model);
             return {
@@ -73,13 +85,16 @@ export async function* runAgentWithAiSdk(options: AiSdkRunOptions): AsyncGenerat
         name: "openai-compatible",
         baseURL: options.baseURL,
         apiKey: options.apiKey,
+        fetch: options.fetch,
     });
 
     const result = streamText({
         model: provider.chatModel(options.model),
-        system: options.system ?? "You size LLM serving deployments. Use the tools for exact numbers.",
+        system: options.system ?? DEFAULT_SYSTEM,
         prompt: options.message,
         tools: aiSdkTools,
+        // The same setting as `reasoning_effort: "none"` in loop.ts.
+        providerOptions: { openaiCompatible: { reasoningEffort: "none" } },
         // `stopWhen` replaces the `for (let step = 0; ...)` in loop.ts. It
         // takes a condition, so "stop after N steps" is one of several
         // policies rather than the only one the loop structure allows.
@@ -88,6 +103,9 @@ export async function* runAgentWithAiSdk(options: AiSdkRunOptions): AsyncGenerat
 
     let text = "";
     let steps = 0;
+    const startedAt = new Map<string, number>();
+    const durationMs = (callId: string) =>
+        Math.round(performance.now() - (startedAt.get(callId) ?? performance.now()));
 
     // `fullStream` yields every part, not just text. `result.textStream` gives
     // you only the deltas, which is what you want for a plain chat UI.
@@ -99,7 +117,7 @@ export async function* runAgentWithAiSdk(options: AiSdkRunOptions): AsyncGenerat
                 break;
 
             case "tool-call":
-                steps += 1;
+                startedAt.set(part.toolCallId, performance.now());
                 yield {
                     type: "tool_call",
                     callId: part.toolCallId,
@@ -115,7 +133,7 @@ export async function* runAgentWithAiSdk(options: AiSdkRunOptions): AsyncGenerat
                     toolName: part.toolName,
                     ok: true,
                     result: part.output,
-                    durationMs: 0,
+                    durationMs: durationMs(part.toolCallId),
                 };
                 break;
 
@@ -129,8 +147,15 @@ export async function* runAgentWithAiSdk(options: AiSdkRunOptions): AsyncGenerat
                     toolName: part.toolName,
                     ok: false,
                     result: { error: String(part.error) },
-                    durationMs: 0,
+                    durationMs: durationMs(part.toolCallId),
                 };
+                break;
+
+            case "start-step":
+                // One step is one model call, however many tools it asks for.
+                // `done` reports the text of the last one.
+                steps += 1;
+                text = "";
                 break;
 
             case "error":

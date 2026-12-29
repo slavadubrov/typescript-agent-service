@@ -3,8 +3,7 @@
  *
  * Hono is the closest thing TypeScript has to FastAPI: small, typed, and
  * built on the Web `Request`/`Response` objects rather than Node-specific
- * streams. That last property is why the same file runs unchanged on Node,
- * Cloud Run, Lambda, Deno, Bun, and Cloudflare Workers.
+ * streams.
  *
  * `createApp` returns the app instead of starting a server. The tests call it
  * with fake dependencies and hit `app.request("/v1/chat")` directly -- no
@@ -16,17 +15,20 @@
 import type { Storage } from "@agent/core";
 import type { Logger } from "@agent/observability";
 import { withSpan } from "@agent/observability";
-import { type AgentEvent, ChatRequestSchema, type Env, SweepRequestSchema } from "@agent/schemas";
+import { type AgentEvent, ChatRequestSchema, RunParamsSchema, SweepRequestSchema } from "@agent/schemas";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 
 export interface AppDeps {
-    env: Env;
     logger: Logger;
     storage: Storage;
     /** Injected so tests can supply a scripted agent instead of a model. */
-    runAgent: (input: { message: string; maxSteps: number }) => AsyncGenerator<AgentEvent>;
+    runAgent: (input: {
+        message: string;
+        maxSteps: number;
+        signal: AbortSignal;
+    }) => AsyncGenerator<AgentEvent>;
 }
 
 export function createApp(deps: AppDeps) {
@@ -41,9 +43,9 @@ export function createApp(deps: AppDeps) {
      * POST /v1/chat -- Server-Sent Events.
      *
      * SSE, not WebSockets. It is one-directional, it is plain HTTP, it
-     * survives proxies and load balancers that mangle upgrades, and it is what
-     * every LLM provider streams over. `text/event-stream` framing is three
-     * fields: `event`, `data`, and an optional `id`.
+     * passes through proxies and load balancers that do not allow upgrades, and
+     * LLM providers stream over it too. This route writes two of its fields:
+     * `event` and `data`.
      *
      * `zValidator("json", Schema)` validates the body and, more usefully,
      * types `c.req.valid("json")` as the parsed output. Skip it and the body
@@ -54,13 +56,19 @@ export function createApp(deps: AppDeps) {
         const log = deps.logger.child({ route: "chat" });
 
         return streamSSE(c, async (stream) => {
+            // When the client leaves, stop the run: every further step is a paid call.
+            const clientGone = new AbortController();
+            stream.onAbort(() => clientGone.abort());
+
             let text = "";
+            // `Extract` picks the "done" variant from the AgentEvent union.
             let done: Extract<AgentEvent, { type: "done" }> | undefined;
             try {
                 await withSpan("agent.run", { "agent.max_steps": body.maxSteps }, async () => {
                     for await (const event of deps.runAgent({
                         message: body.message,
                         maxSteps: body.maxSteps,
+                        signal: clientGone.signal,
                     })) {
                         if (event.type === "text") text += event.delta;
                         if (event.type === "done") done = event;
@@ -74,6 +82,10 @@ export function createApp(deps: AppDeps) {
                     }
                 });
             } catch (error) {
+                if (clientGone.signal.aborted) {
+                    log.info("client left, run stopped");
+                    return;
+                }
                 // The connection is already open with a 200 status, so there
                 // is no status code left to change. The only honest way to
                 // report a mid-stream failure is an error frame.
@@ -89,19 +101,23 @@ export function createApp(deps: AppDeps) {
             // would make Postgres the bottleneck in a token-latency budget.
             // A loop that hits `maxSteps` completes normally, so check the
             // final `done` event: that run's text may be partial.
-            await deps.storage.createRun({
-                kind: "chat",
-                status: done?.stopReason === "max_steps" ? "truncated" : "succeeded",
-                input: { message: body.message },
-                output: { text },
-            });
+            try {
+                await deps.storage.createRun({
+                    kind: "chat",
+                    status: done?.stopReason === "max_steps" ? "truncated" : "succeeded",
+                    input: { message: body.message },
+                    output: { text },
+                });
+            } catch (error) {
+                log.error({ err: error }, "storing the run failed");
+            }
         });
     });
 
     /**
      * POST /v1/sweeps -- enqueue and return immediately.
      *
-     * 202 Accepted plus a location to poll. The request handler must not run
+     * 202 Accepted plus the id to poll. The request handler must not run
      * the sweep: an HTTP timeout, a deploy, or a scale-down would lose the
      * work with no record that it ever started.
      */
@@ -119,8 +135,8 @@ export function createApp(deps: AppDeps) {
         return c.json({ id: run.id, status: run.status }, 202);
     });
 
-    app.get("/v1/runs/:id", async (c) => {
-        const run = await deps.storage.getRun(c.req.param("id"));
+    app.get("/v1/runs/:id", zValidator("param", RunParamsSchema), async (c) => {
+        const run = await deps.storage.getRun(c.req.valid("param").id);
         if (!run) return c.json({ error: "Run not found." }, 404);
         return c.json(run);
     });
