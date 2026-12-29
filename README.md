@@ -112,7 +112,8 @@ Read the files in this order:
 
 ## The same agent twice
 
-`loop.ts` uses the OpenAI client and nothing else. `loop-ai-sdk.ts` is there to compare; the API does not use it.
+The API uses `loop.ts`, which calls the model with the OpenAI client and no agent framework. `loop-ai-sdk.ts` is there to
+compare.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/what-the-sdk-takes-over.dark.svg">
