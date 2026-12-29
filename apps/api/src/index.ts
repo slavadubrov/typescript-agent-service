@@ -1,12 +1,10 @@
 /**
  * API entry point.
  *
- * Order matters here in a way it does not in Python. `startTracing` patches
- * the `http` and `pg` modules, so it has to run before anything that uses
- * them. Import order in ES modules is not the order of the statements in this
- * file -- every import is hoisted and evaluated first -- which is why the SDK
- * is started inside a function called at the top of `main()` and the modules
- * it instruments are only *used* afterwards.
+ * `startTracing` runs before the first request, so every span of `withSpan`
+ * is exported. It does not patch `http` or `pg`: spans for HTTP requests and
+ * SQL statements need the instrumentation packages, and those have to be
+ * loaded before the modules they patch (`node --import`).
  */
 
 import { createClient, createStorage, runAgent } from "@agent/core";
@@ -42,9 +40,10 @@ function main(): void {
         logger.info({ port: info.port, model: env.AGENT_MODEL }, "api listening");
     });
 
-    // Cloud Run, Kubernetes, and ECS all send SIGTERM and then wait. A process
-    // that ignores it gets SIGKILL mid-request. Draining here is what turns a
-    // deploy from "some 502s" into "no 502s".
+    // Cloud Run, Kubernetes, and ECS all send SIGTERM, wait, and then send
+    // SIGKILL. `server.close` refuses new connections at once; its callback
+    // runs when the last connection has closed, so an open answer reaches its
+    // end. Only then is it safe to close the pool and to export the last spans.
     const shutdown = async (signal: string) => {
         logger.info({ signal }, "draining");
         await new Promise<void>((resolve) => server.close(() => resolve()));

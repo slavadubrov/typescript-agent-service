@@ -3,8 +3,7 @@
  *
  * Hono is the closest thing TypeScript has to FastAPI: small, typed, and
  * built on the Web `Request`/`Response` objects rather than Node-specific
- * streams. That last property is why the same file runs unchanged on Node,
- * Cloud Run, Lambda, Deno, Bun, and Cloudflare Workers.
+ * streams.
  *
  * `createApp` returns the app instead of starting a server. The tests call it
  * with fake dependencies and hit `app.request("/v1/chat")` directly -- no
@@ -44,9 +43,9 @@ export function createApp(deps: AppDeps) {
      * POST /v1/chat -- Server-Sent Events.
      *
      * SSE, not WebSockets. It is one-directional, it is plain HTTP, it
-     * survives proxies and load balancers that mangle upgrades, and it is what
-     * every LLM provider streams over. `text/event-stream` framing is three
-     * fields: `event`, `data`, and an optional `id`.
+     * passes through proxies and load balancers that do not allow upgrades, and
+     * LLM providers stream over it too. This route writes two of its fields:
+     * `event` and `data`.
      *
      * `zValidator("json", Schema)` validates the body and, more usefully,
      * types `c.req.valid("json")` as the parsed output. Skip it and the body
@@ -62,6 +61,7 @@ export function createApp(deps: AppDeps) {
             stream.onAbort(() => clientGone.abort());
 
             let text = "";
+            // `Extract` picks the "done" variant from the AgentEvent union.
             let done: Extract<AgentEvent, { type: "done" }> | undefined;
             try {
                 await withSpan("agent.run", { "agent.max_steps": body.maxSteps }, async () => {
@@ -117,7 +117,7 @@ export function createApp(deps: AppDeps) {
     /**
      * POST /v1/sweeps -- enqueue and return immediately.
      *
-     * 202 Accepted plus a location to poll. The request handler must not run
+     * 202 Accepted plus the id to poll. The request handler must not run
      * the sweep: an HTTP timeout, a deploy, or a scale-down would lose the
      * work with no record that it ever started.
      */

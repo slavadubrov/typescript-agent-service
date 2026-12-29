@@ -29,6 +29,8 @@ export async function processOne(storage: Storage, logger: Logger): Promise<bool
     const run = await storage.claimRun("sweep");
     if (!run) return false;
 
+    // The equivalent of `structlog.bind(run_id=...)`: every line that `log`
+    // writes carries the run id.
     const log = logger.child({ runId: run.id });
 
     return withSpan("worker.sweep", { "run.id": run.id }, async () => {

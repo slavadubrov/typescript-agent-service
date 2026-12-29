@@ -1,7 +1,7 @@
 /**
  * The agent loop, written out by hand.
  *
- * Every agent framework is a wrapper around the twenty lines in `runAgent`:
+ * Every agent framework is a wrapper around this loop:
  *
  *     while (steps < maxSteps):
  *         reply = model(messages, tools)
@@ -10,9 +10,9 @@
  *
  * This file uses the OpenAI SDK's /chat/completions API directly. That choice
  * is deliberate: /chat/completions is the interface vLLM, SGLang, Ollama, and
- * every hosted provider implements, so the same code points at a model you
- * serve yourself by changing one environment variable. OpenAI's newer
- * Responses API is a better API and only OpenAI speaks it.
+ * every hosted provider implements, so the same code calls a model you serve
+ * yourself when you change OPENAI_BASE_URL and AGENT_MODEL. Support for
+ * OpenAI's newer Responses API on those servers differs by release.
  *
  * The loop is an `async function*` -- an async generator. In Python you would
  * write `async def run_agent(...) -> AsyncIterator[AgentEvent]` with `yield`.
@@ -89,6 +89,7 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
         { role: "user", content: message },
     ];
 
+    // The text of the last model call. At the step limit it can be partial.
     let finalText = "";
 
     for (let step = 0; step < maxSteps; step++) {
@@ -216,10 +217,10 @@ interface ToolOutcome {
 /**
  * Validate and run one tool call.
  *
- * Three things can go wrong, and all three become a message the model reads:
- * the tool does not exist, the arguments do not parse, or the tool throws. A
- * thrown exception here would kill the request and lose the run; a returned
- * error gives the model one chance to correct itself.
+ * Four failures become a message the model reads, so that it can correct its
+ * call: the tool does not exist, the arguments are not JSON, a value breaks
+ * the schema, or the tool throws a `ToolError`. Any other exception is a bug
+ * in our code: it leaves the loop and ends the run.
  */
 async function executeToolCall(
     toolByName: ReadonlyMap<string, RuntimeTool>,

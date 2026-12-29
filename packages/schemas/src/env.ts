@@ -35,9 +35,8 @@ const EnvSchema = z.object({
     OPENAI_API_KEY: z.string().min(1).default("not-set"),
     AGENT_MODEL: z.string().min(1).default("gpt-5.6-luna"),
 
-    // Optional: when unset the API and worker run without a database and the
-    // storage layer becomes a no-op. Keeps `pnpm demo` runnable on a laptop
-    // with nothing installed.
+    // Optional: when unset, the storage layer does nothing. The chat works
+    // without it; a sweep needs it.
     DATABASE_URL: z.string().optional(),
 
     LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal"]).default("info"),

@@ -8,7 +8,7 @@
  * would reach for Celery over a database table in Python.
  *
  * Every function tolerates a missing database. `createStorage(undefined)`
- * returns a no-op implementation so the demo runs with nothing installed.
+ * returns a no-op implementation so the demo runs without a database.
  */
 
 import { and, eq, isNull, or, sql } from "drizzle-orm";
@@ -107,9 +107,7 @@ export function createStorage(databaseUrl: string | undefined): Storage {
                     )
                     .orderBy(runs.createdAt)
                     .limit(1)
-                    // Drizzle has no builder method for this, so it goes in raw.
-                    // Escaping to SQL for one clause is normal and expected;
-                    // that is the point of a SQL-first ORM.
+                    // `.for()` adds the locking clause: FOR UPDATE SKIP LOCKED.
                     .for("update", { skipLocked: true });
 
                 if (!candidate) return undefined;

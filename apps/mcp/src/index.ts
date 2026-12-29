@@ -30,8 +30,8 @@ server.registerTool(
         title: "Estimate KV cache",
         description:
             "Estimate KV-cache VRAM in GiB for a served model at a given sequence length and batch size.",
-        // The SDK wants the raw shape, not the wrapping object schema.
-        // `.shape` unwraps a `z.object(...)` back into `{ key: schema }`.
+        // `.shape` unwraps a `z.object(...)` back into `{ key: schema }`. The
+        // SDK also accepts the whole schema.
         inputSchema: EstimateKvCacheInput.shape,
     },
     async ({ model, seqLen, batchSize }) => {

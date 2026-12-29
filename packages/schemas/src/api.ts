@@ -21,7 +21,7 @@ export const ChatRequestSchema = z.object({
 
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 
-/** POST /v1/sweeps -- enqueues a long job for the worker to pick up. */
+/** POST /v1/sweeps -- queues a job for the worker. */
 export const SweepRequestSchema = z.object({
     model: z.string().min(1),
     // `z.number()`, not `z.coerce.number()`: JSON has numbers, and coercion
