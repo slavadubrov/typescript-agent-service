@@ -236,14 +236,37 @@ describe("runAgent", () => {
                             ],
                         },
                     ],
-                    [text("Let me retry with an integer.")],
+                    [
+                        {
+                            choices: [
+                                {
+                                    delta: {
+                                        tool_calls: [
+                                            {
+                                                index: 0,
+                                                id: "y",
+                                                function: {
+                                                    name: "estimate_kv_cache",
+                                                    arguments:
+                                                        '{"model":"qwen3-32b","seqLen":1024,"batchSize":2}',
+                                                },
+                                            },
+                                        ],
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                    [text("It needs 0.5 GiB.")],
                 ]),
             }),
         );
 
-        const result = events.find((e) => e.type === "tool_result");
-        expect(result?.ok).toBe(false);
-        expect(JSON.stringify(result?.result)).toMatch(/Invalid arguments/);
+        const [refused, corrected] = events.filter((e) => e.type === "tool_result");
+        expect(refused?.ok).toBe(false);
+        expect(JSON.stringify(refused?.result)).toMatch(/Invalid arguments.*expected int.*at batchSize/);
+        expect(corrected).toMatchObject({ ok: true, result: { kvCacheGiB: 0.5 } });
+        expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "stop", steps: 3 });
     });
 
     it("reports malformed JSON arguments as a tool error", async () => {
@@ -320,6 +343,20 @@ describe("runAgent", () => {
             stopReason: "max_steps",
             steps: 3,
         });
+    });
+
+    it("throws when the caller aborts, so a cut answer is not reported as done", async () => {
+        const controller = new AbortController();
+        const run = runAgent({
+            message: "x",
+            model: "test",
+            signal: controller.signal,
+            client: fakeClient([[text("It needs "), text("64 GiB.")]]),
+        });
+
+        await expect(run.next()).resolves.toMatchObject({ value: { type: "text" } });
+        controller.abort();
+        await expect(collect(run)).rejects.toThrow("aborted");
     });
 
     it("surfaces an unknown tool name without crashing", async () => {

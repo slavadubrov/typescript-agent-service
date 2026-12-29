@@ -14,7 +14,6 @@ import { createApp } from "../apps/api/src/app.ts";
 import type { RunAgentOptions } from "../packages/agent-core/src/index.ts";
 import { createStorage, runAgent, runSweep } from "../packages/agent-core/src/index.ts";
 import { createLogger } from "../packages/observability/src/index.ts";
-import { loadEnv } from "../packages/schemas/src/index.ts";
 
 /**
  * A model that calls one tool, reads the result, then answers.
@@ -69,13 +68,11 @@ function scriptedClient(): RunAgentOptions["client"] {
     } as unknown as RunAgentOptions["client"];
 }
 
-const env = loadEnv({ LOG_LEVEL: "error" });
 const logger = createLogger({ level: "error" });
 const storage = createStorage(undefined); // no-op storage
 const client = scriptedClient();
 
 const app = createApp({
-    env,
     logger,
     storage,
     runAgent: ({ message, maxSteps }) => runAgent({ message, maxSteps, model: "scripted", client }),

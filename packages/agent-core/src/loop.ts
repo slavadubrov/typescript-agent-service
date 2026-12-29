@@ -37,9 +37,12 @@ export interface RunAgentOptions {
     tools?: readonly RuntimeTool[];
     client: OpenAI;
     system?: string;
+    /** Aborts the model call that is running. The generator then throws. */
+    signal?: AbortSignal;
 }
 
-const DEFAULT_SYSTEM = [
+/** Both loops use this text. */
+export const DEFAULT_SYSTEM = [
     "You size LLM serving deployments.",
     "Use the tools to get exact numbers; never guess architecture constants.",
     "Answer in at most three sentences and always state the units.",
@@ -89,13 +92,17 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
     let finalText = "";
 
     for (let step = 0; step < maxSteps; step++) {
-        const stream = await client.chat.completions.create({
-            model,
-            messages,
-            tools: openAITools,
-            reasoning_effort: "none",
-            stream: true,
-        });
+        const stream = await client.chat.completions.create(
+            {
+                model,
+                messages,
+                tools: openAITools,
+                // gpt-5.6-luna and gpt-6-luna accept tools on this API only with "none".
+                reasoning_effort: "none",
+                stream: true,
+            },
+            { signal: options.signal },
+        );
 
         let text = "";
         // Keyed by the `index` field, because a streamed response interleaves
@@ -126,12 +133,16 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
             }
         }
 
+        // The SDK ends an aborted stream without an exception. Without this line
+        // the part that has arrived would count as the complete answer.
+        options.signal?.throwIfAborted();
+
         const calls = [...partial.values()].filter((call) => call.name);
+        finalText = text;
 
         // No tool calls means the model is answering. That is the only exit
         // that counts as success.
         if (calls.length === 0) {
-            finalText = text;
             yield {
                 type: "done",
                 stopReason: "stop",

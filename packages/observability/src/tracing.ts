@@ -37,11 +37,6 @@ export function startTracing({ serviceName, endpoint }: TracingOptions): boolean
 
     sdk.start();
 
-    // Node's `process.on("SIGTERM")` is the analogue of a signal handler in
-    // Python. Without the flush, the last few spans of a Cloud Run container
-    // die with it.
-    process.once("SIGTERM", () => void sdk?.shutdown());
-
     return true;
 }
 

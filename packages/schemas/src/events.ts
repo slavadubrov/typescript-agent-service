@@ -54,17 +54,3 @@ export const AgentEventSchema = z.discriminatedUnion("type", [
 ]);
 
 export type AgentEvent = z.infer<typeof AgentEventSchema>;
-
-/**
- * Narrow an event by its tag without repeating the string literal everywhere.
- *
- * `Extract<AgentEvent, {type: T}>` is a conditional type: it filters the union
- * down to the member whose `type` matches. Python's closest equivalent is a
- * `TypeGuard`, but you would have to write one function per variant.
- */
-export function isEvent<T extends AgentEvent["type"]>(
-    event: AgentEvent,
-    type: T,
-): event is Extract<AgentEvent, { type: T }> {
-    return event.type === type;
-}

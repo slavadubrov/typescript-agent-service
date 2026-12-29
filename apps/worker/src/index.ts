@@ -71,13 +71,8 @@ async function main(): Promise<void> {
     // closest thing to `asyncio.CancelledError`. Everything that takes an
     // `AbortSignal` -- fetch, timers, the OpenAI SDK -- participates in it.
     const controller = new AbortController();
-    const stop = async () => {
-        controller.abort();
-        await storage.close();
-        await stopTracing();
-    };
-    process.once("SIGTERM", () => void stop());
-    process.once("SIGINT", () => void stop());
+    process.once("SIGTERM", () => controller.abort());
+    process.once("SIGINT", () => controller.abort());
 
     logger.info("worker started");
 
@@ -89,7 +84,7 @@ async function main(): Promise<void> {
             // A failure to *claim* is infrastructure, not job failure. Back off
             // rather than spinning on a database that is restarting.
             logger.error({ err: error }, "claim failed");
-            await sleep(5_000);
+            await sleep(5_000, undefined, { signal: controller.signal }).catch(() => {});
         }
 
         // Only sleep when idle. Backlogs drain at full speed; an empty queue
@@ -103,12 +98,14 @@ async function main(): Promise<void> {
         }
     }
 
+    // The loop has ended, so no job still needs the pool.
+    await storage.close();
+    await stopTracing();
     logger.info("worker stopped");
 }
 
-// `import.meta.url` is the ESM replacement for `__file__`. This condition is
-// the `if __name__ == "__main__":` of Node: run only when executed directly,
-// stay quiet when imported by a test.
-if (import.meta.url === `file://${process.argv[1]}`) {
+// `import.meta.main` is the `if __name__ == "__main__":` of Node (24.2 and
+// newer): true when this file was started, false when a test imports it.
+if (import.meta.main) {
     await main();
 }

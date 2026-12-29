@@ -32,10 +32,10 @@ function main(): void {
     const client = createClient(env.OPENAI_BASE_URL, env.OPENAI_API_KEY);
 
     const app = createApp({
-        env,
         logger,
         storage,
-        runAgent: ({ message, maxSteps }) => runAgent({ message, maxSteps, model: env.AGENT_MODEL, client }),
+        runAgent: ({ message, maxSteps, signal }) =>
+            runAgent({ message, maxSteps, signal, model: env.AGENT_MODEL, client }),
     });
 
     const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
@@ -47,7 +47,7 @@ function main(): void {
     // deploy from "some 502s" into "no 502s".
     const shutdown = async (signal: string) => {
         logger.info({ signal }, "draining");
-        server.close();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
         await storage.close();
         await stopTracing();
         process.exit(0);

@@ -61,19 +61,3 @@ export function createLogger(options: LoggerOptions = {}): Logger {
 
     return root;
 }
-
-/**
- * A child logger with permanently bound fields.
- *
- * `log.child({ runId })` is the equivalent of `structlog.bind(run_id=...)`.
- * Every line from the child carries the field, so you never thread the run id
- * through six call frames just to log it at the bottom.
- */
-export function childLogger(parent: Logger, bindings: Record<string, unknown>): Logger {
-    return parent.child(bindings);
-}
-
-/** Test helper: drop the memoised root logger. */
-export function resetLogger(): void {
-    root = undefined;
-}

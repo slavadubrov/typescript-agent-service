@@ -6,7 +6,7 @@
     "description": "A guided pnpm monorepo that teaches modern TypeScript/Node to Python ML engineers by building a streaming agent service.",
     "packageManager": "pnpm@11.15.1",
     "engines": {
-        "node": ">=24"
+        "node": ">=24.2"
     },
     "scripts": {
         "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
